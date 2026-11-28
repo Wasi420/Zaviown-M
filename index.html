@@ -208,6 +208,12 @@ const views = {
       <button class="btn">Add login</button></form>
       <div class="card scroll"><table><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr>
       ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.role}</td><td>${u.id === me.id ? '' : `<button class="ghost danger" onclick="delUser('${u.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>
+      <div class="card"><h3 style="margin-top:0">Owner account settings</h3><form class="grid" onsubmit="changeOwnerCredentials(event)">
+      <label>Current password<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>New owner username<input name="username" value="${esc(me.username)}" required autocomplete="username"></label>
+      <label>New password<input name="password" type="password" minlength="6" placeholder="Leave blank to keep current password" autocomplete="new-password"></label>
+      <label>Confirm new password<input name="confirm" type="password" minlength="6" placeholder="Only if changing password" autocomplete="new-password"></label>
+      <button class="btn">Save owner credentials</button></form><p style="color:var(--mute);font-size:13px">This currently saves to this browser only. Shared login across devices requires cloud setup.</p></div>
       <div class="card"><h3 style="margin-top:0">Backup</h3><div class="row">
       <button class="ghost" onclick="exportData()">Download backup</button>
       <label class="ghost" style="cursor:pointer">Restore backup<input type="file" accept=".json" hidden onchange="importData(this.files[0])"></label></div></div>`;
@@ -296,6 +302,20 @@ function addExpense(e) {
   save(); go('expenses');
 }
 function delExpense(id) { if (confirm('Delete this expense?')) { db.expenses = db.expenses.filter(e => e.id !== id); save(); go('expenses'); } }
+async function changeOwnerCredentials(e) {
+  e.preventDefault(); const f=e.target;
+  if (me.role !== 'owner') return toast('Owner access required');
+  if (me.pass !== await sha(f.current.value)) return toast('Current password is incorrect');
+  const un=f.username.value.trim().toLowerCase();
+  if (!un) return toast('Username cannot be empty');
+  if (db.users.some(u => u.id !== me.id && u.username === un)) return toast('That username is already used');
+  const pass=f.password.value;
+  if (pass && pass !== f.confirm.value) return toast('New passwords do not match');
+  if (pass && pass.length < 6) return toast('Password must be at least 6 characters');
+  me.username=un;
+  if (pass) me.pass=await sha(pass);
+  save(); toast('Owner credentials updated'); go('staff');
+}
 async function addUser(e) {
   e.preventDefault(); const f = e.target, un = f.username.value.trim().toLowerCase();
   if (db.users.some(u => u.username === un)) return toast('That username is taken');
