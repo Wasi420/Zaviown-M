@@ -1,0 +1,25 @@
+ZE VIOWN INVENTORY - FIRST UPGRADE
+==================================
+Owner credential settings have been added to Staff > Owner account settings.
+This update lets the owner change the username and password in this browser's
+local storage. It does NOT solve cross-device member login yet.
+
+WHY STAFF LOGIN DOES NOT WORK ON OTHER DEVICES
+---------------------------------------------
+The current app stores the entire data model in browser localStorage and the
+photo records in browser-local storage. The app's GitHub Pages deployment only
+hosts the static website. It does not synchronize users, inventory, or sales.
+
+CLOUD UPGRADE (REQUIRED NEXT STEP)
+----------------------------------
+A real shared account/data system requires backend setup. Recommended Supabase:
+1. Create a Supabase project.
+2. Add proper authentication and a database, with role-based access policies.
+3. Use a secure server-side/Edge Function for owner-created staff accounts.
+4. Migrate inventory/orders/expenses/stock history to shared storage.
+5. Migrate item photos to cloud storage.
+6. Test owner and staff permissions on separate devices before going live.
+Do NOT put the Supabase service-role key into index.html or any public repository.
+
+DEFAULT LOGIN (if this browser has never used the app): owner / owner123
+Please change it immediately after login.

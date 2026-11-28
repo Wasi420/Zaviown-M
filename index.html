@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zeviown Manager</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#3a1f36">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--plum:#3a1f36;--rose:#b24d76;--blush:#f8f0f4;--ink:#241621;--mute:#7b6676;--line:#e8d9e1;--ok:#2f7d5b;--warn:#b7791f;--bad:#b3362f}
+*{box-sizing:border-box}
+body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--blush);color:var(--ink);font-size:15px}
+h1,h2,h3,.brand{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;color:var(--plum)}
+h2{font-size:28px;margin:6px 0 14px}
+header{background:var(--plum);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand{color:#fff;font-size:26px;letter-spacing:.5px}
+.tag{font-size:12px;opacity:.7}
+nav{display:flex;gap:4px;overflow-x:auto;flex:1}
+nav button{background:none;border:0;color:#e9d7e2;padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit;white-space:nowrap}
+nav button.on{background:var(--rose);color:#fff}
+main{max-width:1000px;margin:0 auto;padding:18px 14px 60px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat b{display:block;font-size:24px;font-family:"Cormorant Garamond",serif;color:var(--plum)}
+.stat span{color:var(--mute);font-size:13px}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--rose);outline-offset:1px}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--rose);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:600}
+.ghost{background:#fff;color:var(--plum);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.danger{color:var(--bad)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mute);font-weight:500;font-size:13px}
+.pill{padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.in{background:#e3f3ea;color:var(--ok)}.low{background:#fbf0d9;color:var(--warn)}.out{background:#f9e2e0;color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.login{max-width:360px;margin:12vh auto;text-align:center}
+.login h1{font-size:44px;margin:0}
+.login form{text-align:left;display:grid;gap:10px;margin-top:16px}
+.err{color:var(--bad);min-height:18px;font-size:13px}
+video{width:100%;max-height:260px;border-radius:10px;background:#000;margin-top:10px}
+dialog{border:0;border-radius:14px;padding:20px;text-align:center}
+dialog::backdrop{background:rgba(36,22,33,.5)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--plum);color:#fff;padding:10px 16px;border-radius:10px;display:none}
+@media print{header,main,#toast{display:none!important}dialog{position:static;box-shadow:none}.row{display:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="bulk-import.js"></script>
+<script>
+const KEY = 'zeviown_v1';
+const CUR = '৳'; // change currency symbol here
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 9);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => CUR + Number(n || 0).toLocaleString('en-US');
+const fmt = d => new Date(d).toLocaleString('en-GB', {dateStyle:'medium', timeStyle:'short'});
+const cfg = window.ZEVIOWN_SUPABASE || {};
+let sb = null, db = null, me = null, view = 'dashboard', cart = [], st = {}, scanner = null;
+let cloudOwnerId = null, cloudVersion = 0, cloudReady = false, cloudConflict = false;
+let cloudChannel = null, saveQueue = Promise.resolve(), loginError = '';
+const owner = () => me && me.role === 'owner';
+const validUsername = s => /^[a-z0-9._-]{3,32}$/.test(String(s || '').trim().toLowerCase());
+const loginEmail = username => `${String(username).trim().toLowerCase()}@users.zeviown.app`;
+
+async function sha(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+function emptyData() { return {items:[], orders:[], expenses:[], seq:1000, stock:[], imports:[]}; }
+function normalizeData(d) {
+  d = d && typeof d === 'object' ? d : {};
+  return {items:Array.isArray(d.items)?d.items:[], orders:Array.isArray(d.orders)?d.orders:[], expenses:Array.isArray(d.expenses)?d.expenses:[], seq:Number(d.seq)||1000, stock:Array.isArray(d.stock)?d.stock:[], imports:Array.isArray(d.imports)?d.imports:[]};
+}
+function dataOnly() { return normalizeData(db); }
+function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4200); }
+
+// The browser cache is only a convenience. The shared copy is saved in Supabase.
+function save() {
+  if (!db) return false;
+  const snapshot = JSON.parse(JSON.stringify(dataOnly()));
+  try { localStorage.setItem(KEY, JSON.stringify(snapshot)); } catch (e) { /* cloud remains the source of truth */ }
+  if (!cloudReady || !sb || cloudConflict) return true;
+  saveQueue = saveQueue.then(async () => {
+    if (cloudConflict) return;
+    const {data, error} = await sb.rpc('save_workspace_data', {p_data:snapshot, p_expected_version:cloudVersion});
+    if (error) throw error;
+    cloudVersion = Number(data) || cloudVersion + 1;
+  }).catch(err => {
+    const msg = String(err && (err.message || err.details) || err);
+    if (msg.includes('VERSION_CONFLICT')) {
+      cloudConflict = true;
+      toast('Another device changed the inventory. Reload this page before making more changes. Your latest unsynced change may need to be entered again.');
+    } else if (msg.includes('STAFF_PERMISSION_DENIED')) {
+      toast('Your staff account cannot change that information. Reload the page and try again.');
+    } else {
+      toast('Cloud save failed: ' + msg.slice(0, 150));
+    }
+  });
+  return true;
+}
+
+async function finishLogin(authUser) {
+  const {data:profile, error:profileError} = await sb.from('profiles').select('id,name,username,role,owner_id').eq('id', authUser.id).single();
+  if (profileError || !profile) throw new Error('This login has no Zeviown staff profile. Ask the owner to check the setup.');
+  cloudOwnerId = profile.owner_id;
+  const {data:workspace, error:workspaceError} = await sb.from('workspace_data').select('data,version').eq('owner_id', cloudOwnerId).maybeSingle();
+  if (workspaceError) throw workspaceError;
+  if (workspace) {
+    db = normalizeData(workspace.data);
+    cloudVersion = Number(workspace.version) || 0;
+  } else {
+    if (profile.role !== 'owner') throw new Error('The owner must sign in once to initialize the shared inventory.');
+    let legacy = null;
+    try { legacy = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+    db = normalizeData(legacy || emptyData());
+    const {data:version, error} = await sb.rpc('save_workspace_data', {p_data:dataOnly(), p_expected_version:0});
+    if (error) throw error;
+    cloudVersion = Number(version) || 1;
+  }
+  const {data:profiles, error:profilesError} = await sb.from('profiles').select('id,name,username,role,owner_id').eq('owner_id', cloudOwnerId).order('created_at');
+  if (profilesError) throw profilesError;
+  db.users = profiles || [];
+  me = db.users.find(u => u.id === authUser.id) || profile;
+  cloudReady = true;
+  cloudConflict = false;
+  attachRealtime();
+  render();
+  if (typeof migrateLegacyPhotos === 'function') migrateLegacyPhotos().catch(() => {});
+}
+
+function attachRealtime() {
+  if (cloudChannel) sb.removeChannel(cloudChannel);
+  cloudChannel = sb.channel('zeviown-workspace-' + cloudOwnerId)
+    .on('postgres_changes', {event:'UPDATE', schema:'public', table:'workspace_data', filter:'owner_id=eq.' + cloudOwnerId}, async payload => {
+      if (payload.new && payload.new.updated_by === me?.id) { cloudVersion = Math.max(cloudVersion, Number(payload.new.version)||0); return; }
+      if (cloudConflict) return;
+      const {data, error} = await sb.from('workspace_data').select('data,version').eq('owner_id', cloudOwnerId).maybeSingle();
+      if (error || !data || Number(data.version) <= cloudVersion) return;
+      db = {...normalizeData(data.data), users:db.users};
+      cloudVersion = Number(data.version);
+      go(view);
+      toast('Inventory updated from another device.');
+    }).subscribe();
+}
+
+async function boot() {
+  if (!window.supabase || !cfg.url || !cfg.anonKey || /YOUR_|PASTE_/i.test(cfg.url + cfg.anonKey)) {
+    loginError = 'Connect Supabase first: add your Project URL and publishable/anon key to supabase-config.js.';
+    render(); return;
+  }
+  sb = window.supabase.createClient(cfg.url, cfg.anonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
+  const {data, error} = await sb.auth.getSession();
+  if (error) { loginError = error.message; render(); return; }
+  if (data.session) {
+    try { await finishLogin(data.session.user); }
+    catch (e) { loginError = e.message || 'Could not load your shared inventory.'; await sb.auth.signOut(); render(); }
+  } else render();
+}
+boot();
+
+function render() { me ? shell() : loginView(); }
+
+function loginView() {
+  $('#app').innerHTML = `<div class="login card">
+    <h1>Zeviown</h1><div class="tag" style="color:var(--mute)">Saree · Bag · Dress</div>
+    <div style="color:var(--rose);margin-top:4px">♡ Gracefully Yours</div>
+    <form onsubmit="login(event)">
+      <input name="u" placeholder="Username" autocomplete="username" required>
+      <input name="p" type="password" placeholder="Password" autocomplete="current-password" required>
+      <div class="err" id="err">${esc(loginError)}</div>
+      <button class="btn">Sign in</button>
+    </form></div>`;
+}
+async function login(e) {
+  e.preventDefault();
+  if (!sb) return $('#err').textContent = 'Supabase is not connected. Complete the setup steps first.';
+  const f = e.target, username = f.u.value.trim().toLowerCase();
+  if (!validUsername(username)) return $('#err').textContent = 'Use 3–32 letters, numbers, dots, underscores or hyphens.';
+  const button = f.querySelector('button'); button.disabled = true; button.textContent = 'Signing in…';
+  const {data, error} = await sb.auth.signInWithPassword({email:loginEmail(username), password:f.p.value});
+  if (error) { $('#err').textContent = 'Login failed: ' + error.message; button.disabled = false; button.textContent = 'Sign in'; return; }
+  try { loginError = ''; await finishLogin(data.user); }
+  catch (err) { await sb.auth.signOut(); $('#err').textContent = err.message || 'Unable to load your account.'; button.disabled = false; button.textContent = 'Sign in'; }
+}
+async function logout() {
+  stopScan(); await saveQueue.catch(() => {}); if (cloudChannel) { await sb.removeChannel(cloudChannel); cloudChannel = null; }
+  if (sb) await sb.auth.signOut();
+  cloudReady = false; cloudOwnerId = null; cloudVersion = 0; cloudConflict = false;
+  me = null; db = null; cart = []; render();
+}
+
+function shell() {
+  const tabs = [['dashboard','Dashboard'],['sell','Sell'],['inventory','Inventory'],['orders','Orders']];
+  if (owner()) tabs.push(['expenses','Expenses'], ['import','Bulk import'], ['staff','Staff']);
+  $('#app').innerHTML = `<header><div><div class="brand">Zeviown</div><div class="tag">${esc(me.name)} · ${me.role}</div></div>
+    <nav>${tabs.map(t => `<button data-v="${t[0]}" onclick="go('${t[0]}')">${t[1]}</button>`).join('')}</nav>
+    <button class="ghost" onclick="logout()">Sign out</button></header><main id="main"></main>`;
+  go(view);
+}
+function go(v) {
+  stopScan(); view = v;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('#main').innerHTML = views[v]();
+  hydratePhotos();
+}
+
+const views = {
+  import() { return impHTML(); },
+  dashboard() {
+    const units = db.items.reduce((a, i) => a + i.qty, 0);
+    const sold = db.items.reduce((a, i) => a + (i.sold || 0), 0);
+    const low = db.items.filter(i => i.qty > 0 && i.qty <= 2);
+    let money_ = '';
+    if (owner()) {
+      const rev = db.orders.reduce((a, o) => a + o.total, 0);
+      const cogs = db.orders.reduce((a, o) => a + o.lines.reduce((s, l) => s + l.cost * l.qty, 0), 0);
+      const exp = db.expenses.reduce((a, e) => a + e.amount, 0);
+      const val = db.items.reduce((a, i) => a + i.qty * i.cost, 0);
+      money_ = `<div class="stat"><b>${money(rev)}</b><span>Sales</span></div>
+        <div class="stat"><b>${money(exp)}</b><span>Expenses</span></div>
+        <div class="stat"><b>${money(rev - cogs - exp)}</b><span>Profit</span></div>
+        <div class="stat"><b>${money(val)}</b><span>Stock value (cost)</span></div>`;
+    }
+    return `<h2>Dashboard</h2><div class="stats">${money_}
+      <div class="stat"><b>${units}</b><span>Items in stock</span></div>
+      <div class="stat"><b>${sold}</b><span>Items sold</span></div>
+      <div class="stat"><b>${db.items.filter(i => i.qty === 0).length}</b><span>Sold-out products</span></div></div>
+      <div class="card"><h3 style="margin-top:0">Running low</h3>${low.length ? low.map(i => `<div>${esc(i.name)} <span class="pill low">${i.qty} left</span></div>`).join('') : '<span style="color:var(--mute)">Nothing is running low.</span>'}</div>`;
+  },
+
+  inventory() {
+    const f = st.f || 'all';
+    const rows = db.items.filter(invFilter);
+    const form = owner() ? `<form class="card grid" onsubmit="addItem(event)">
+      <label>Name<input name="name" required></label>
+      <label>Type<select name="cat"><option>Bag</option><option>Saree</option><option>Dress</option></select></label>
+      <label>Cost price<input name="cost" type="number" min="0" step="any" required></label>
+      <label>Selling price<input name="price" type="number" min="0" step="any" required></label>
+      <label>Quantity<input name="qty" type="number" min="0" value="1" required></label>
+      <label>Photo<input name="photo" type="file" accept="image/*"></label>
+      <button class="btn">Add item</button></form>` : '';
+    return `<h2>Inventory</h2>${form}
+      <div class="row" style="margin-bottom:10px"><input style="max-width:240px" placeholder="Search name or code" value="${esc(st.q || '')}" oninput="st.q=this.value;refreshInv()">
+      <select style="max-width:160px" onchange="st.f=this.value;refreshInv()">
+        <option value="all"${f === 'all' ? ' selected' : ''}>All items</option>
+        <option value="in"${f === 'in' ? ' selected' : ''}>In stock</option>
+        <option value="out"${f === 'out' ? ' selected' : ''}>Sold out</option>
+        <option value="nophoto"${f === 'nophoto' ? ' selected' : ''}>No photo</option></select>
+      <button class="ghost" onclick="showStock()">Stock history</button>${owner() ? '<button class="ghost" onclick="go(\'import\')">Bulk import</button>' : ''}</div>
+      <div class="card scroll" id="invlist">${invTable(rows)}</div>`;
+  },
+
+  sell() {
+    return `<h2>Sell</h2><div class="card">
+      <div class="row"><input id="code" style="flex:1;min-width:180px" placeholder="Scan or type barcode, then press Enter" onkeydown="if(event.key==='Enter'){addCode(this.value);this.value=''}">
+      <button class="ghost" onclick="startScan()">Use camera</button></div>
+      <video id="cam" hidden playsinline muted></video></div>
+      <div class="card" id="cart"></div>`;
+  },
+
+  orders() {
+    const list = [...db.orders].reverse();
+    return `<h2>Order history</h2>` + (list.length ? list.map(o => `<details class="card">
+      <summary><b>#${o.no}</b> · ${fmt(o.date)} · ${esc(o.customer || 'Walk-in')} · <b>${money(o.total)}</b></summary>
+      <div style="margin-top:8px;color:var(--mute)">${esc(o.method)} · sold by ${esc(o.by)}</div>
+      ${o.lines.map(l => `<div>${l.qty} × ${esc(l.name)} (${esc(l.code)}) — ${money(l.price * l.qty)}</div>`).join('')}</details>`).join('')
+      : '<div class="card" style="color:var(--mute)">No orders yet. Complete a sale to see it here.</div>');
+  },
+
+  expenses() {
+    const total = db.expenses.reduce((a, e) => a + e.amount, 0);
+    return `<h2>Expenses</h2><form class="card grid" onsubmit="addExpense(event)">
+      <label>What for<input name="title" required></label>
+      <label>Category<select name="cat"><option>Stock purchase</option><option>Rent</option><option>Salary</option><option>Packaging</option><option>Marketing</option><option>Other</option></select></label>
+      <label>Amount<input name="amount" type="number" min="0" step="any" required></label>
+      <label>Date<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}" required></label>
+      <button class="btn">Add expense</button></form>
+      <div class="card scroll"><div style="margin-bottom:8px">Total: <b>${money(total)}</b></div><table><tr><th>Date</th><th>For</th><th>Category</th><th>Amount</th><th></th></tr>
+      ${[...db.expenses].sort((a, b) => b.date.localeCompare(a.date)).map(e => `<tr><td>${e.date}</td><td>${esc(e.title)}</td><td>${esc(e.cat)}</td><td>${money(e.amount)}</td><td><button class="ghost danger" onclick="delExpense('${e.id}')">Delete</button></td></tr>`).join('')}</table></div>`;
+  },
+
+  staff() {
+    return `<h2>Staff</h2><form class="card grid" onsubmit="addUser(event)">
+      <label>Name<input name="name" required></label>
+      <label>Username<input name="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]+" required></label>
+      <label>Password<input name="pass" type="password" minlength="8" required></label>
+      <label>Role<select name="role"><option value="staff">Staff</option></select></label>
+      <button class="btn">Create staff login</button></form>
+      <div class="card scroll"><table><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr>
+      ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.role}</td><td>${u.id === me.id ? '' : `<button class="ghost danger" onclick="delUser('${u.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>
+      <div class="card"><h3 style="margin-top:0">Owner account settings</h3><form class="grid" onsubmit="changeOwnerCredentials(event)">
+      <label>Current password<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>New owner username<input name="username" value="${esc(me.username)}" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]+" required autocomplete="username"></label>
+      <label>New password<input name="password" type="password" minlength="8" placeholder="Leave blank to keep current password" autocomplete="new-password"></label>
+      <label>Confirm new password<input name="confirm" type="password" minlength="8" placeholder="Only if changing password" autocomplete="new-password"></label>
+      <button class="btn">Save owner credentials</button></form><p style="color:var(--mute);font-size:13px">Changes are saved to Supabase, so the owner can sign in from other devices with the new credentials.</p></div>
+      <div class="card"><h3 style="margin-top:0">Backup</h3><div class="row">
+      <button class="ghost" onclick="exportData()">Download backup</button>
+      <label class="ghost" style="cursor:pointer">Restore backup<input type="file" accept=".json" hidden onchange="importData(this.files[0])"></label></div></div>`;
+  }
+};
+
+function invTable(rows) {
+  if (!rows.length) return '<span style="color:var(--mute)">No items match. Add your first item above.</span>';
+  return `<table><tr><th></th><th>Code</th><th>Name</th><th>Type</th>${owner() ? '<th>Cost</th>' : ''}<th>Price</th><th>Qty</th><th>Status</th><th></th></tr>` +
+    rows.map(i => `<tr><td>${thumb(i)}</td><td>${i.code}</td><td>${esc(i.name)}${itemSub(i)}</td><td>${esc(i.cat)}</td>${owner() ? `<td>${money(i.cost)}</td>` : ''}<td>${money(i.price)}</td><td>${i.qty}</td>
+      <td><span class="pill ${i.qty === 0 ? 'out' : i.qty <= 2 ? 'low' : 'in'}">${i.qty === 0 ? 'Sold out' : i.qty <= 2 ? 'Low' : 'In stock'}</span></td>
+      <td class="row"><button class="ghost" onclick="showBarcode('${i.id}')">Barcode</button>${owner() ? `<label class="ghost" style="cursor:pointer">Photo<input type="file" accept="image/*" hidden onchange="setPhoto('${i.id}',this.files[0])"></label>` : ''}${owner() ? `<button class="ghost" onclick="restock('${i.id}')">Restock</button><button class="ghost danger" onclick="delItem('${i.id}')">Delete</button>` : ''}</td></tr>`).join('') + '</table>';
+}
+function refreshInv() {
+  $('#invlist').innerHTML = invTable(db.items.filter(invFilter));
+  hydratePhotos();
+}
+async function addItem(e) {
+  e.preventDefault(); const f = e.target, file = f.photo && f.photo.files[0];
+  const it = {id: uid(), code: 'ZV' + (++db.seq), name: f.name.value.trim(), cat: f.cat.value, cost: +f.cost.value, price: +f.price.value, qty: +f.qty.value, sold: 0, added: new Date().toISOString()};
+  if (file) { try { await photoPut(it.id, await shrink(file)); it.photo = true; } catch (err) { toast('Photo could not be saved'); } }
+  db.items.push(it); logStock(it, it.qty, 'Initial stock');
+  save(); toast('Item added'); go('inventory');
+}
+function restock(id) {
+  const n = parseInt(prompt('How many units to add?'), 10);
+  if (n > 0) { const it = db.items.find(i => i.id === id); it.qty += n; logStock(it, n, 'Restock'); save(); go('inventory'); }
+}
+function delItem(id) { if (confirm('Delete this item?')) { db.items = db.items.filter(i => i.id !== id); photoDel(id); save(); go('inventory'); } }
+function showBarcode(id) {
+  const i = db.items.find(x => x.id === id), d = $('#dlg');
+  d.innerHTML = `<h3 style="margin:0">Zeviown</h3><div>${esc(i.name)}</div><svg id="bc"></svg><div><b>${money(i.price)}</b></div>
+    <div class="row" style="justify-content:center;margin-top:10px"><button class="btn" onclick="window.print()">Print label</button><button class="ghost" onclick="$('#dlg').close()">Close</button></div>`;
+  d.showModal();
+  JsBarcode('#bc', i.code, {format: 'CODE128', height: 60, displayValue: true});
+}
+
+/* ---------- selling ---------- */
+function addCode(code) {
+  code = String(code).trim().toUpperCase(); if (!code) return;
+  const it = findByCode(code);
+  if (!it) return toast('No item with code ' + code);
+  const line = cart.find(l => l.id === it.id), have = line ? line.qty : 0;
+  if (have >= it.qty) return toast(it.qty === 0 ? 'Sold out' : 'No more stock for ' + it.name);
+  line ? line.qty++ : cart.push({id: it.id, qty: 1});
+  drawCart();
+}
+function drawCart() {
+  const el = $('#cart'); if (!el) return;
+  const lines = cart.map(l => ({l, it: db.items.find(i => i.id === l.id)}));
+  const total = lines.reduce((a, x) => a + x.it.price * x.l.qty, 0);
+  el.innerHTML = lines.length ? `<table><tr><th>Item</th><th>Price</th><th>Qty</th><th></th></tr>
+    ${lines.map(x => `<tr><td class="row">${thumb(x.it)}${esc(x.it.name)}</td><td>${money(x.it.price)}</td><td>${x.l.qty}</td><td><button class="ghost" onclick="rmLine('${x.it.id}')">Remove</button></td></tr>`).join('')}</table>
+    <div class="grid" style="margin-top:12px"><label>Customer<input id="cust" placeholder="Optional"></label>
+    <label>Payment<select id="pay"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Card</option></select></label>
+    <div><b style="font-size:20px">${money(total)}</b></div><button class="btn" onclick="checkout()">Complete sale</button></div>`
+    : '<span style="color:var(--mute)">Cart is empty. Scan a bag, saree or dress to start.</span>';
+  hydratePhotos();
+}
+function rmLine(id) { cart = cart.filter(l => l.id !== id); drawCart(); }
+function checkout() {
+  if (!cart.length) return;
+  const lines = cart.map(l => { const it = db.items.find(i => i.id === l.id); it.qty -= l.qty; it.sold = (it.sold || 0) + l.qty; logStock(it, -l.qty, 'Sale #' + (db.orders.length + 1)); return {name: it.name, code: it.code, qty: l.qty, price: it.price, cost: it.cost}; });
+  db.orders.push({id: uid(), no: db.orders.length + 1, date: new Date().toISOString(), customer: $('#cust').value.trim(), method: $('#pay').value, by: me.name, lines, total: lines.reduce((a, l) => a + l.price * l.qty, 0)});
+  cart = []; save(); toast('Sale saved'); go('sell');
+}
+async function startScan() {
+  if (!('BarcodeDetector' in window)) return toast('Camera scan is not supported here. Use Chrome on Android, or type the code.');
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}}), v = $('#cam');
+    v.srcObject = s; v.hidden = false; await v.play();
+    const det = new BarcodeDetector({formats: ['code_128', 'ean_13', 'qr_code']}); scanner = {s, last: 0};
+    (async function loop() {
+      if (!scanner) return;
+      try { const r = await det.detect(v); if (r[0] && Date.now() - scanner.last > 1500) { scanner.last = Date.now(); addCode(r[0].rawValue); } } catch (e) {}
+      requestAnimationFrame(loop);
+    })();
+  } catch (e) { toast('Camera blocked. Allow camera access and try again.'); }
+}
+function stopScan() { if (scanner) { scanner.s.getTracks().forEach(t => t.stop()); scanner = null; } }
+
+/* ---------- expenses, staff, backup ---------- */
+function addExpense(e) {
+  e.preventDefault(); const f = e.target;
+  db.expenses.push({id: uid(), title: f.title.value.trim(), cat: f.cat.value, amount: +f.amount.value, date: f.date.value, by: me.name});
+  save(); go('expenses');
+}
+function delExpense(id) { if (confirm('Delete this expense?')) { db.expenses = db.expenses.filter(e => e.id !== id); save(); go('expenses'); } }
+async function changeOwnerCredentials(e) {
+  e.preventDefault(); const f=e.target;
+  if (!owner()) return toast('Owner access required');
+  const un=f.username.value.trim().toLowerCase(), pass=f.password.value;
+  if (!validUsername(un)) return toast('Username must be 3–32 letters, numbers, dots, underscores or hyphens');
+  if (pass && pass !== f.confirm.value) return toast('New passwords do not match');
+  if (pass && pass.length < 8) return toast('Password must be at least 8 characters');
+  const {error:reauthError} = await sb.auth.signInWithPassword({email:loginEmail(me.username), password:f.current.value});
+  if (reauthError) return toast('Current password is incorrect');
+  if (pass) {
+    const {error} = await sb.auth.updateUser({password:pass});
+    if (error) return toast('Password update failed: ' + error.message);
+  }
+  if (un !== me.username) {
+    const {data,error} = await sb.functions.invoke('manage-user', {body:{action:'update-username', username:un}});
+    if (error || (data && data.error)) return toast('Password may be updated, but username change failed: ' + (data?.error || error?.message));
+  }
+  await reloadProfiles();
+  toast('Owner credentials updated. Use the new username and password next time.'); go('staff');
+}
+async function reloadProfiles() {
+  const {data,error} = await sb.from('profiles').select('id,name,username,role,owner_id').eq('owner_id', cloudOwnerId).order('created_at');
+  if (error) throw error;
+  const currentId = me && me.id;
+  db.users = data || []; me = db.users.find(u => u.id === currentId) || me;
+}
+async function addUser(e) {
+  e.preventDefault(); if (!owner()) return toast('Owner access required');
+  const f=e.target, name=f.name.value.trim(), username=f.username.value.trim().toLowerCase(), password=f.pass.value;
+  if (!validUsername(username)) return toast('Use 3–32 letters, numbers, dots, underscores or hyphens for username');
+  if (password.length < 8) return toast('Password must be at least 8 characters');
+  const {data,error} = await sb.functions.invoke('manage-user', {body:{action:'create', name, username, password}});
+  if (error || (data && data.error)) return toast('Could not create staff login: ' + (data?.error || error?.message));
+  await reloadProfiles(); toast('Staff login created. Share the username and temporary password securely.'); go('staff');
+}
+async function delUser(id) {
+  if (!owner()) return toast('Owner access required');
+  if (!confirm('Remove this staff login? They will no longer be able to sign in.')) return;
+  const {data,error} = await sb.functions.invoke('manage-user', {body:{action:'delete', userId:id}});
+  if (error || (data && data.error)) return toast('Could not remove login: ' + (data?.error || error?.message));
+  await reloadProfiles(); toast('Staff login removed'); go('staff');
+}
+async function exportData() {
+  const photos = {};
+  for (const i of db.items) if (i.photo) { try { const b = await photoGet(i.id); if (b) photos[i.id] = await blobToDataURL(b); } catch (e) {} }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({...dataOnly(), photos})], {type: 'application/json'}));
+  a.download = 'zeviown-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+}
+function importData(file) {
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = async () => {
+    try {
+      const d = JSON.parse(r.result); if (!Array.isArray(d.items)) throw 0;
+      const photos = d.photos || {}; delete d.photos; delete d.users;
+      db = {...normalizeData(d), users:db.users}; save();
+      for (const id in photos) await photoPut(id, await (await fetch(photos[id])).blob());
+      toast('Backup restored to the shared cloud inventory'); go(view);
+    } catch (e) { toast('That file is not a valid backup'); }
+  };
+  r.readAsText(file);
+}
+</script>
+</body>
+</html>
