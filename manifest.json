@@ -1,0 +1,8 @@
+{
+  "name": "Zeviown Manager",
+  "short_name": "Zeviown",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f8f0f4",
+  "theme_color": "#3a1f36"
+}
